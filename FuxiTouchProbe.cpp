@@ -113,7 +113,8 @@ constexpr uint32_t pinCfg(unsigned func, unsigned ma, uint32_t pull) { return pu
 constexpr uint64_t kCmdDbBase = 0x81c60000ULL, kCmdDbSize = 0x20000;
 constexpr uint64_t kAppsRscDrv2 = 0x17a20000ULL;
 constexpr uint32_t kTcsOffset = 0xd00;
-constexpr unsigned kActiveTcs = 3;
+/* SM8550 apps_rsc DRV 2 tcs-config = <2 3>,<0 2>,<1 2>: active TCSs are 0..2 (TCS 3 is a sleep TCS). */
+constexpr unsigned kActiveTcs = 2;
 
 struct Session {
     Region gccLow, gccS4, gccHalt, gccVote, tlmmIrq, tlmmReset, tlmmSpi, wrapper, se, smmu, rsc;
@@ -279,6 +280,9 @@ bool snapshot(Session &s) {
 int rpmhSend(Session &s, const QcomRscLayout &layout, const uint32_t *addresses, const uint32_t *values, unsigned count) {
     AppsSmmuLock tcsOwner;
     if (!tcsOwner.ready()) return -16;
+    /* Shared TCS 2 must never leave RSC_DRV_IRQ_ENABLE bit 2 set (SPI 5 only services TCS 1). */
+    const uint32_t irqEn = rd32(s.rsc.va, kTcsOffset);
+    if (irqEn & (1u << s.tcs)) wr32(s.rsc.va, kTcsOffset, irqEn & ~(1u << s.tcs));
     QcomRpmhWrite writes[24];
     const uint32_t base = layout.tcs_stride * s.tcs;
     unsigned i = 0;
@@ -287,7 +291,21 @@ int rpmhSend(Session &s, const QcomRscLayout &layout, const uint32_t *addresses,
     const unsigned n = qcom_rpmh_active_request(&layout, s.tcs, addresses, values, count, writes, 24);
     if (!n) return -22;
     for (unsigned k = 0; k < n; ++k) wr32(s.rsc.va, kTcsOffset + writes[k].offset, writes[k].value);
-    for (i = 0; i < 1000 && !(rd32(s.rsc.va, kTcsOffset + layout.irq_status) & (1u << s.tcs)); ++i) IODelay(10);
+    const uint32_t cmdStatusOff = layout.cmd_data + 4u;
+    for (i = 0; i < 1000; ++i) {
+        if (rd32(s.rsc.va, kTcsOffset + layout.irq_status) & (1u << s.tcs)) break;
+        if (rd32(s.rsc.va, kTcsOffset + base + layout.status) & 1u) {
+            bool allDone = count > 0;
+            for (unsigned c = 0; c < count; ++c) {
+                if (!(rd32(s.rsc.va, kTcsOffset + base + layout.cmd_stride * c + cmdStatusOff) & (1u << 16))) {
+                    allDone = false;
+                    break;
+                }
+            }
+            if (allDone) break;
+        }
+        IODelay(10);
+    }
     if (i == 1000) s.rpmhWait = -1;
     else if (s.rpmhWait >= 0 && s.rpmhWait < static_cast<int>(i)) s.rpmhWait = static_cast<int>(i);
     const unsigned m = qcom_rpmh_finish(&layout, s.tcs, writes, 24);
