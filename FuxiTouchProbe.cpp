@@ -3,6 +3,7 @@
 // 16 KiB CPU page safe: all MMIO mappings and DMA buffers are PAGE_SIZE (>= 16 KiB) aligned.
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <string.h>
@@ -186,20 +187,37 @@ void mark(const Session &s, unsigned step) { native_touch_step = step; rows(s); 
 static void (*gTouchSink)(void *);
 static void *gTouchSinkContext;
 static fuxi_ttw_state_t gTtw;
-static volatile uint32_t gTtwLock = 0;
+static IOSimpleLock *gTtwLock = nullptr;
 
 static uint64_t ttwNowNs() {
     uint64_t ns = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
     return ns;
 }
-static void ttwSpinLock() {
-    while (__atomic_exchange_n(&gTtwLock, 1u, __ATOMIC_ACQUIRE)) {
-        __asm__ volatile("yield" ::: "memory");
+static IOSimpleLock *ttwEnsureLock() {
+    IOSimpleLock *lk = __atomic_load_n(&gTtwLock, __ATOMIC_ACQUIRE);
+    if (lk) return lk;
+    IOSimpleLock *fresh = IOSimpleLockAlloc();
+    if (!fresh) return nullptr;
+    IOSimpleLock *expected = nullptr;
+    if (__atomic_compare_exchange_n(&gTtwLock, &expected, fresh, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return fresh;
     }
+    IOSimpleLockFree(fresh);
+    return expected;
 }
-static void ttwSpinUnlock() {
-    __atomic_store_n(&gTtwLock, 0u, __ATOMIC_RELEASE);
+struct TtwLockState {
+    IOSimpleLock *lock;
+    IOInterruptState irq;
+};
+static TtwLockState ttwLock() {
+    IOSimpleLock *lk = ttwEnsureLock();
+    if (!lk) return { nullptr, static_cast<IOInterruptState>(0) };
+    return { lk, IOSimpleLockLockDisableInterrupt(lk) };
+}
+static void ttwUnlock(TtwLockState st) {
+    if (st.lock) IOSimpleLockUnlockEnableInterrupt(st.lock, st.irq);
 }
 
 void publish(Session &s, unsigned count, const fts_point *p, bool dither = false) {
@@ -498,10 +516,10 @@ static bool drain(Session &s) {
                 if (ttwY < 0) ttwY = 0;
                 if (ttwY >= FUXI_TTW_Y_MAX) ttwY = FUXI_TTW_Y_MAX - 1;
             }
-            ttwSpinLock();
+            const TtwLockState ttwState = ttwLock();
             const fuxi_ttw_action_t ttwAct = fuxi_ttw_on_touch_xy(&gTtw, prevContacts, n, ttwX, ttwY, ttwNowNs());
             const uint32_t wakeCount = gTtw.wake_pulses;
-            ttwSpinUnlock();
+            ttwUnlock(ttwState);
             if (ttwAct == FUXI_TTW_PASS_THROUGH) {
                 publish(s, n, pts, false);
             } else if (ttwAct == FUXI_TTW_WAKE) {
@@ -540,9 +558,9 @@ static void touchThread(void *, wait_result_t) {
     s->idRc = s->resetRc = s->senseRc = 99;
     unsigned stage = native_touch_stage_req, hz = FTB_SPI_HZ, power = 1, tcs = 2, mapFlags = 0, ttwEnabled = 1;
     PE_parse_boot_argn("tap-to-wake", &ttwEnabled, sizeof ttwEnabled);
-    ttwSpinLock();
+    const TtwLockState ttwState = ttwLock();
     fuxi_ttw_init(&gTtw, ttwEnabled != 0 ? 1u : 0u);
-    ttwSpinUnlock();
+    ttwUnlock(ttwState);
     PE_parse_boot_argn("fuxi-touch-hz", &hz, sizeof hz);
     if (hz < 100000 || hz > FTB_SPI_HZ) hz = FTB_SPI_HZ;
     PE_parse_boot_argn("fuxi-touch-power", &power, sizeof power);
@@ -615,9 +633,9 @@ static void touchThread(void *, wait_result_t) {
 }
 
 extern "C" void fuxi_touch_display_power(bool on) {
-    ttwSpinLock();
+    const TtwLockState ttwState = ttwLock();
     fuxi_ttw_on_display_power(&gTtw, on ? 1u : 0u, ttwNowNs(), native_touch_contacts);
-    ttwSpinUnlock();
+    ttwUnlock(ttwState);
 }
 
 extern "C" int fuxi_touch_sleep_should_wake(void) {
@@ -632,6 +650,7 @@ extern "C" void native_touch_probe(void) {
     (void)PE_parse_boot_argn("fuxi-touch", &stage, sizeof stage);
     if (stage < 1 || native_touch_stage_req) return;
     if (stage > 4) stage = 4;
+    (void)ttwEnsureLock();
     native_touch_stage_req = stage;
     thread_t thread = nullptr;
     if (kernel_thread_start(touchThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
