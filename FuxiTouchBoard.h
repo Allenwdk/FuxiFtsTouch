@@ -89,13 +89,13 @@ static const struct ftb_rpmh_cmd ftb_power_on_cmds[] = {
     { FTB_AVDD_RPMH_ADDR + FTB_VRM_REG_ENABLE,  1u },
 };
 
-// ---- Coordinate space (10x super-resolution on 1080x2400 panel) & FOD region ----
-#define FTB_X_MAX                10800
-#define FTB_Y_MAX                24000
+// ---- Coordinate space (10x super-resolution on 1440x3200 nuwa panel) & FOD region ----
+#define FTB_X_MAX                14400
+#define FTB_Y_MAX                32000
 #define FTB_SCALE                10
-#define FTB_FOD_X                4420
-#define FTB_FOD_Y                20520
-#define FTB_FOD_SIZE             1960
+#define FTB_FOD_X                5865
+#define FTB_FOD_Y                24075
+#define FTB_FOD_SIZE             2670
 
 static inline int ftb_to_pixel_x(int x) { return x / FTB_SCALE; }
 static inline int ftb_to_pixel_y(int y) { return y / FTB_SCALE; }
@@ -103,7 +103,7 @@ static inline int ftb_to_pixel_y(int y) { return y / FTB_SCALE; }
 // ---- Controller identity ----
 #define FTB_CHIP_ID0             0x36u
 #define FTB_CHIP_ID1             0x40u
-#define FTB_FW_FILE              "st_fts_m3.ftb"
+#define FTB_FW_FILE              "st_fts_l1.ftb"
 #define FTB_TP_VENDOR            0x38u
 
 // ---- SM8550 QUP1 SE4 DFS clock helpers ----

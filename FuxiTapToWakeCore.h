@@ -17,14 +17,14 @@ extern "C" {
 #define FUXI_TTW_MIN_TAP_NS   15000000ULL    // 15 ms min hold (ignore 1-frame brush/noise)
 #define FUXI_TTW_MAX_TAP_NS   300000000ULL   // 300 ms max hold (ignore long-press / pocket press)
 
-// Coordinates are native Xiaomi 13 (fuxi) FTM5 super-resolution units in [0, 10800) x [0, 24000).
+// Coordinates are native Xiaomi 13 Pro (nuwa) FTM5 super-resolution units in [0, 14400) x [0, 32000).
 // ~5% axis slop cancels swipes; ~3.5% bezel margin rejects accidental side/palm grips.
-#define FUXI_TTW_X_MAX        10800
-#define FUXI_TTW_Y_MAX        24000
-#define FUXI_TTW_MAX_DX       540
-#define FUXI_TTW_MAX_DY       1200
-#define FUXI_TTW_EDGE_X       380
-#define FUXI_TTW_EDGE_Y       840
+#define FUXI_TTW_X_MAX        14400
+#define FUXI_TTW_Y_MAX        32000
+#define FUXI_TTW_MAX_DX       720
+#define FUXI_TTW_MAX_DY       1600
+#define FUXI_TTW_EDGE_X       504
+#define FUXI_TTW_EDGE_Y       1120
 
 typedef struct {
     uint8_t enabled;
